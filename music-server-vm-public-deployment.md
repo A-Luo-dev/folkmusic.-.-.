@@ -6,11 +6,11 @@
 
 ## 1. 项目情况和部署边界
 
-- 项目使用 Spring Boot 2.6.2、Maven，目标 Java 8，默认 HTTP 端口为 `8888`。
+- 项目使用 Spring Boot 2.6.2、Maven，目标 Java 8，默认 HTTP 端口为 `8888`。当前 `pom.xml` 的 `artifactId` 为 `graduate-music`、版本为 `1.0.1`，因此 JAR 名称是 `graduate-music-1.0.1.jar`。
 - 默认 `dev` 配置连接本机 MySQL `3306`、Redis `6379`、MinIO `9000`。三者都是应用依赖，不能只启动 Java。
 - 仓库根目录的 `tp_music.sql` 用于初始化数据库。歌曲和图片还依赖 MinIO 对象及本地媒体目录。
 - 仓库现有 `docker-compose.yml` 是 Windows 开发配置：MySQL 映射为 `3307:3306`，MinIO 使用 `D:/minio/data`。不能原样复制到 CentOS。
-- `application-prod.properties` 中有外部数据库地址和硬编码凭据，不要直接启用。本文通过 systemd 环境文件覆盖 `dev` 配置并连接 VM 本机依赖。
+- `application-prod.properties` 中有外部数据库地址和硬编码凭据，不要直接启用。本文用 systemd 环境文件提供 VM 上实际的连接参数；这避免把服务器密码写入源码，并让服务启动时读取与 Compose 一致的凭据。
 - 本机此前 `/songList`、`/singer` 接口返回过 200，而 `/banner/getAllBanner` 返回 500。部署后仍需检查该接口对应的应用日志和数据。
 
 公网访问路径：
@@ -166,46 +166,67 @@ sudo --preserve-env=MYSQL_PWD docker compose exec -T -e MYSQL_PWD mysql mysql -u
 unset MYSQL_PWD
 ```
 
-## 6. 构建 Spring Boot 并配置运行服务
+## 6. 构建并部署后端
 
-### 6.1 构建 jar
+### 6.1 在 Windows 构建并传输 JAR
 
-将 `music-server` 源码复制或克隆至 VM 的 `/opt/music/source`，然后执行：
+你已经把源码复制到 VM，但可以直接在 Windows 构建，避免 VM 下载 Maven 依赖。PowerShell 中执行：
 
-```bash
-cd /opt/music/source
-chmod +x mvnw
-./mvnw clean package -DskipTests
+```powershell
+cd D:\graduate_music\music-server
+.\mvnw.cmd clean package -DskipTests
 ```
 
-生成文件应为 `target/yin-0.0.1-SNAPSHOT.jar`。如果 VM 无法访问 Maven 仓库，可在可信构建机执行同一命令，再把 jar 复制到 VM。
+产物应为 `target\graduate-music-1.0.1.jar`。先确认文件存在：
 
-### 6.2 设置应用连接参数
+```powershell
+Get-Item .\target\graduate-music-1.0.1.jar
+```
 
-不要激活仓库当前的 `prod` profile：该配置包含外部数据库地址和硬编码凭据。创建权限为 600 的 systemd 环境文件：
+Windows 若已安装 OpenSSH Client，可将 JAR 传到 VM。把示例 IP 换成 VM 当前 NAT 地址：
+
+```powershell
+scp .\target\graduate-music-1.0.1.jar ld@192.168.44.147:/home/ld/
+```
+
+在 VM 安装到应用目录并统一命名为 `app.jar`，便于后续升级时替换文件：
+
+```bash
+sudo mkdir -p /opt/music/app
+sudo cp /home/ld/graduate-music-1.0.1.jar /opt/music/app/app.jar
+sudo chown root:root /opt/music/app/app.jar
+sudo chmod 644 /opt/music/app/app.jar
+```
+
+### 6.2 配置后端连接参数
+
+Spring Boot 需要 MySQL、Redis、MinIO 的地址和密码。仓库默认 `dev` 配置指向本机开发环境；`prod` 配置仍指向旧外部数据库并含有硬编码凭据，直接使用会连错环境并泄露/复用旧密码。因此这里不启用 `prod`，而通过 systemd 的 `EnvironmentFile` 覆盖 `dev` 中的连接项。该文件只保存在 VM，权限设为 `600`，不进入 Git。
+
+创建文件：
 
 ```bash
 sudo touch /etc/music-server.env
+sudo chown root:root /etc/music-server.env
 sudo chmod 600 /etc/music-server.env
 sudo vi /etc/music-server.env
 ```
 
-填入配置并替换密码：
+填写实际 Compose 密码。下面的密码必须与你的 `/opt/music/compose.yaml` 一致：
 
 ```ini
 SPRING_DATASOURCE_URL=jdbc:mysql://127.0.0.1:3306/tp_music?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
 SPRING_DATASOURCE_USERNAME=root
-SPRING_DATASOURCE_PASSWORD=替换为MySQL强密码
+SPRING_DATASOURCE_PASSWORD=替换为Compose中的MySQL密码
 SPRING_REDIS_HOST=127.0.0.1
 SPRING_REDIS_PORT=6379
-SPRING_REDIS_PASSWORD=替换为Redis强密码
+SPRING_REDIS_PASSWORD=替换为Compose中的Redis密码
 MINIO_ENDPOINT=http://127.0.0.1:9000
 MINIO_ACCESS_KEY=musicadmin
-MINIO_SECRET_KEY=替换为MinIO强密码
+MINIO_SECRET_KEY=替换为Compose中的MinIO密码
 MINIO_BUCKET_NAME=user01
 ```
 
-项目的 MinIO 客户端使用 `user01` bucket。启动 Java 前应在 `http://127.0.0.1:9001` 管理页面创建该 bucket，并确保应用凭据有读写权限。MinIO 控制台端口仅绑定 VM 回环地址。
+`EnvironmentFile` 是 systemd 读取的 `KEY=value` 文件，不是另一份 Spring 配置文件；Spring Boot 会将这些环境变量映射到 `spring.datasource.*`、`spring.redis.*` 和 `minio.*` 属性。项目的 MinIO 客户端使用 `user01` bucket。启动 Java 前应在 MinIO 控制台创建该 bucket，并确认凭据有读写权限。控制台端口只绑定 VM 回环地址，可在 VM 本机访问 `http://127.0.0.1:9001`。
 
 ### 6.3 准备静态媒体目录
 
@@ -220,13 +241,11 @@ MINIO_BUCKET_NAME=user01
 /opt/music/app/song/
 ```
 
-创建目录并准备专用运行账号：
+创建媒体目录。本文按你的当前选择让 Java 服务以 root 运行，因此无需新增 `music` 账号或更改目录属主：
 
 ```bash
-sudo useradd --system --home /opt/music/app --shell /sbin/nologin music
 sudo mkdir -p /opt/music/app/img/{avatorImages,singerPic,songPic,songListPic,swiper} /opt/music/app/song
-sudo cp /opt/music/source/target/yin-0.0.1-SNAPSHOT.jar /opt/music/app/app.jar
-sudo chown -R music:music /opt/music/app
+sudo chown -R root:root /opt/music/app
 ```
 
 把数据库中引用的媒体文件复制到对应目录，并确保 MinIO bucket 对象已迁移或重新上传。导入 SQL 不会自动复制媒体对象。
@@ -247,7 +266,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=music
+User=root
 WorkingDirectory=/opt/music/app
 EnvironmentFile=/etc/music-server.env
 ExecStart=/usr/bin/java -Djava.security.egd=file:/dev/./urandom -jar /opt/music/app/app.jar --server.address=0.0.0.0 --server.port=8888
@@ -273,24 +292,150 @@ sudo journalctl -u music-server -n 100 --no-pager
 
 `WorkingDirectory` 必须是 `/opt/music/app`，因为代码里的静态资源目录相对于 `user.dir` 解析。
 
-## 7. 逐层验收
+## 7. 构建并部署前端
 
-### 7.1 VM 本机
+### 7.1 在 Windows 构建 dist
+
+前端使用 Vue CLI。先在 `D:\graduate_music\music-client` 确认生产构建 API 基地址为 `/api`，再构建：
+
+```powershell
+cd D:\graduate_music\music-client
+npm run build
+```
+
+产物在 `dist` 目录。开发用的 `vue.config.js` 代理只在 `npm run serve` 时生效；生产环境需要由静态服务器把 `/api` 转发给 Spring Boot。本文使用 Nginx 提供前端文件并代理 API、后端本地媒体 URL。
+
+用 SCP 将整个 `dist` 目录复制到 VM（按实际 VM IP 调整）：
+
+```powershell
+scp -r .\dist ld@192.168.44.147:/home/ld/music-client-dist
+```
+
+### 7.2 在 VM 用 Docker Nginx 托管前端并代理 API
+
+CentOS 7 的默认 yum 源通常没有 Nginx，EPEL 7 也已归档。这里使用你已导入的 `nginx:alpine` 镜像运行 Nginx 容器，不再安装宿主机 Nginx RPM。Nginx 配置保存在宿主机 `/opt/music/music.conf`，启动容器时通过卷挂载到容器实际读取的 `/etc/nginx/conf.d/default.conf`。放置静态文件并创建配置目录：
+
+```bash
+sudo mkdir -p /var/www/music-client /opt/music
+sudo cp -a /home/ld/music-client-dist/. /var/www/music-client/
+sudo chown -R root:root /var/www/music-client
+```
+
+创建 `/opt/music/music.conf`：
+
+```nginx
+server {
+    listen 80;
+    server_name _;
+    root /var/www/music-client;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8888/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+
+    location /img/ {
+        proxy_pass http://127.0.0.1:8888/img/;
+    }
+
+    location /song/ {
+        proxy_pass http://127.0.0.1:8888/song/;
+    }
+}
+```
+
+`/api/` 的 `proxy_pass` 末尾斜杠会去掉前缀 `/api`，与前端 Vue CLI 开发代理的 `pathRewrite` 行为一致。Nginx 容器使用 host 网络，才能通过 `127.0.0.1:8888` 连接监听在 VM 本机的 Java 服务。先检查配置：
+
+```bash
+sudo docker run --rm --network host \
+  -v /var/www/music-client:/usr/share/nginx/html:ro \
+  -v /opt/music/music.conf:/etc/nginx/conf.d/default.conf:ro \
+  nginx:alpine nginx -t
+```
+
+如果测试显示 `syntax is ok` 和 `test is successful`，启动容器：
+
+```bash
+sudo docker run -d \
+  --name music-nginx \
+  --restart unless-stopped \
+  --network host \
+  -v /var/www/music-client:/usr/share/nginx/html:ro \
+  -v /opt/music/music.conf:/etc/nginx/conf.d/default.conf:ro \
+  nginx:alpine
+sudo docker ps --filter name=music-nginx
+```
+
+不要同时安装并启动宿主机 Nginx，否则会与容器争用 80 端口。为了让访问者只通过 Nginx 进入，systemd 的 Java `ExecStart` 使用 `--server.address=127.0.0.1`。Nginx 对外监听 80；局域网/路由器访问使用 `http://<VM_IP>/`，API 由 Nginx 内部代理到 8888。
+
+## 8. 后端启动和逐层验收
+
+### 8.1 配置 systemd
+
+创建服务文件：
+
+```bash
+sudo vi /etc/systemd/system/music-server.service
+```
+
+写入：
+
+```ini
+[Unit]
+Description=Music Java Web
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/music/app
+EnvironmentFile=/etc/music-server.env
+ExecStart=/usr/bin/java -Djava.security.egd=file:/dev/./urandom -jar /opt/music/app/app.jar --server.address=127.0.0.1 --server.port=8888
+Restart=on-failure
+RestartSec=5
+SuccessExitStatus=143
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`WorkingDirectory` 必须为 `/opt/music/app`，因为本地静态媒体目录相对 `user.dir` 解析。加载并启动：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now music-server
+sudo systemctl status music-server --no-pager
+sudo journalctl -u music-server -n 100 --no-pager
+```
+
+### 8.2 VM 本机验收
 
 ```bash
 curl -i http://127.0.0.1:8888/songList
 curl -i http://127.0.0.1:8888/singer
-sudo ss -lntp | grep 8888
+curl -I http://127.0.0.1/
+curl -i http://127.0.0.1/api/songList
+sudo ss -lntp | egrep ':80|:8888'
 ```
 
-API 应返回 HTTP 200 和 JSON，监听地址应为 `0.0.0.0:8888` 或 `*:8888`。根路径 `/` 返回 404 可以是正常现象，因为后端没有首页路由。
+后端 API 应返回 HTTP 200 和 JSON；Nginx 首页应返回 HTTP 200。根路径直接请求后端 `:8888/` 返回 404 可以是正常现象，因为首页由 Nginx 提供。
 
-### 7.2 局域网
+## 9. 局域网验收
 
-从 Windows 主机或同一 Wi-Fi 下的手机访问：
+从 Windows 主机或同一局域网下的手机访问 Nginx：
 
 ```text
-http://<VM_LAN_IP>:8888/songList
+http://<VM_LAN_IP>/
 ```
 
 CentOS 7 默认使用 firewalld。先检查区域与规则：
@@ -301,28 +446,28 @@ sudo firewall-cmd --get-active-zones
 sudo firewall-cmd --list-all
 ```
 
-确定活动区域（通常为 `public`）后，仅开放 Java API 端口：
+确定活动区域（通常为 `public`）后，开放 Nginx 的 HTTP 端口：
 
 ```bash
-sudo firewall-cmd --zone=public --add-port=8888/tcp --permanent
+sudo firewall-cmd --zone=public --add-service=http --permanent
 sudo firewall-cmd --reload
-sudo firewall-cmd --zone=public --list-ports
+sudo firewall-cmd --zone=public --list-services
 ```
 
-不要开放 MySQL `3306`、Redis `6379`、MinIO `9000/9001`。如果 VM 本机可访问而 LAN 设备不通，检查 `server.address`、firewalld、Wi-Fi 客户端隔离及 VM 是否仍处于 NAT 网络。
+不要开放 Java `8888`、MySQL `3306`、Redis `6379`、MinIO `9000/9001`。如果 VM 本机可访问而 LAN 设备不通，检查 Nginx、firewalld、Wi-Fi 客户端隔离及 VM 网络模式。
 
-## 8. 路由器端口转发和公网 IP 验证
+## 10. 路由器端口转发和公网 IP 验证
 
 仅在局域网测试通过后进行：
 
-1. 在路由器添加 TCP 端口转发：外部端口 `8888` → VM 固定局域网 IP → 内部端口 `8888`。
-2. 确认 CentOS firewalld 已允许 `8888/tcp`。不要关闭整个防火墙；如需远程管理，还要保留当前 SSH 访问规则。
-3. 用手机蜂窝网络或其他外部网络访问 `http://<公网IPv4>:8888/songList`。不要在同一 Wi-Fi 下测试公网地址，因为路由器可能不支持 NAT loopback。
-4. 外网返回 JSON 才证明端口转发可达。如果失败，重新核对公网 IPv4、双重 NAT、路由规则、VM IP 和运营商入站限制。
+1. 在路由器添加 TCP 端口转发：外部端口 `80` → VM 固定局域网 IP → 内部端口 `80`。
+2. 确认 CentOS firewalld 已允许 HTTP 服务。不要关闭整个防火墙；如需远程管理，还要保留 SSH 访问规则。
+3. 用手机蜂窝网络或其他外部网络访问 `http://<公网IPv4>/`。不要在同一 Wi-Fi 下测试公网地址，因为路由器可能不支持 NAT loopback。
+4. 页面和 API 正常响应才证明端口转发可达。如果失败，重新核对公网 IPv4、双重 NAT、路由规则、VM IP 和运营商入站限制。
 
-这是临时教学验证：裸 HTTP 会明文传输，直接公开 8888 也会让 API 暴露给互联网扫描。不要用它长期承载真实账号、密码或私人数据。长期运行至少要使用 HTTPS、维护系统与依赖、限制入口并定期备份。本文暂不配置雷池。
+这是临时教学验证：裸 HTTP 会明文传输。不要用它长期承载真实账号、密码或私人数据。长期运行至少要使用 HTTPS、维护系统与依赖、限制入口并定期备份。本文暂不配置雷池。
 
-## 9. Cloudflare DNS 域名验证
+## 11. Cloudflare DNS 域名验证
 
 在 Cloudflare DNS 新增记录：
 
@@ -341,19 +486,19 @@ nslookup music-api.example.com
 返回地址应与路由器 WAN 公网 IPv4 相同。然后从外网访问：
 
 ```text
-http://music-api.example.com:8888/songList
+http://music-api.example.com/
 ```
 
-本阶段必须使用灰云。Cloudflare 橙云 HTTP 代理不代理任意 `8888` 端口；DNS 解析本身也不提供 NAT 穿透。公网 IP 动态变化时配置 DDNS，API Token 应限权并妥善保存，不要提交到 Git。
+本阶段使用灰云验证传统直连。DNS 解析本身不提供 NAT 穿透。公网 IP 动态变化时配置 DDNS，API Token 应限权并妥善保存，不要提交到 Git。
 
-## 10. 常见问题排查
+## 12. 常见问题排查
 
 | 现象 | 检查内容 |
 | --- | --- |
 | yum 无法下载软件 | CentOS 7 仓库已归档，检查 Vault 仓库配置；不要把停更系统当作长期公网系统 |
 | VM 无法联网 | VMware 桥接网卡、`ip route` 默认路由、Wi-Fi 桥接限制和 DNS |
 | VM 本机 API 连接被拒绝 | `systemctl status`、`journalctl`、Java 监听端口、MySQL/Redis/MinIO 状态 |
-| VM 本机通，局域网不通 | `server.address`、firewalld 活动区域和 8888 规则、路由器客户端隔离、VM 网络模式 |
+| VM 本机通，局域网不通 | Nginx 状态、firewalld HTTP 规则、路由器客户端隔离、VM 网络模式 |
 | 局域网通，公网不通 | 公网 IPv4、WAN 与外部查询地址、端口转发、双重 NAT、运营商封锁、firewalld |
 | IP 通，域名不通 | Cloudflare A 记录、DNS 缓存、是否误开橙云 |
 | `/songList` 返回 500 | MySQL 是否启动、`tp_music` 是否导入、账号密码和应用日志 |
@@ -363,7 +508,7 @@ http://music-api.example.com:8888/songList
 
 按“VM 本机 → 局域网 → 公网 IP → 域名”顺序测试，每次先修复当前失败层。
 
-## 11. 日常操作和回滚
+## 13. 日常操作和回滚
 
 ```bash
 sudo systemctl stop music-server
@@ -376,15 +521,15 @@ cd /opt/music && sudo docker compose logs -f mysql redis minio
 
 如果使用 Compose V1，将 `docker compose` 替换为 `docker-compose`。升级 jar 前备份数据库、`/opt/music/data`、`/opt/music/app/img` 和 `/opt/music/app/song`。升级失败时恢复旧 jar 并重启服务。
 
-## 12. 完成检查清单
+## 14. 完成检查清单
 
 - [ ] VMware 使用桥接网络，CentOS VM 有固定局域网 IPv4 和默认路由。
 - [ ] MySQL、Redis、MinIO 已启动，端口仅绑定 VM 回环地址。
 - [ ] `tp_music.sql` 已导入，MinIO bucket 和媒体文件已准备。
 - [ ] Spring Boot 以 Java 8 运行，systemd 可启动服务，日志无依赖连接错误。
-- [ ] VM 本机和局域网设备访问 `/songList`、`/singer` 成功。
-- [ ] 路由器 WAN 地址是公网 IPv4，外部网络通过公网 IP:8888 访问成功。
-- [ ] Cloudflare A 记录为 DNS only，外网通过域名:8888 返回 API JSON。
+- [ ] VM 本机 API 和 Nginx 首页访问成功，局域网设备可打开前端并读取 API。
+- [ ] 路由器 WAN 地址是公网 IPv4，外部网络通过公网 IP 的 HTTP 入口访问成功。
+- [ ] Cloudflare A 记录为 DNS only，外网通过域名打开前端并访问 API。
 - [ ] MySQL、Redis、MinIO 管理端口没有开放到 WAN。
 
 公网前置条件不满足时，先记录失败层并停止调试 DNS；公网直连必须有可路由的公网地址和有效入站连接。
