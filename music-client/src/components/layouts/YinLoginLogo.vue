@@ -1,5 +1,5 @@
 <template>
-  <div class="login-logo">
+  <div class="login-logo" :style="{ backgroundImage: 'url(' + backgroundUrl + ')' }">
     <!-- 页脚信息 -->
     <div class="login-footer">
       <p>关于 | 帮助 | 条款 | 反馈</p>
@@ -10,8 +10,15 @@
 
 <script lang="ts">
 import { defineComponent } from "vue";
+import { HttpManager } from "@/api";
 
-export default defineComponent({});
+export default defineComponent({
+  setup() {
+    return {
+      backgroundUrl: HttpManager.attachImageUrl("/img/backgroundImg/login.jpg"),
+    };
+  },
+});
 </script>
 
 <style lang="scss" scoped>
@@ -20,7 +27,8 @@ export default defineComponent({});
 
 /* 背景图容器 */
 .login-logo {
-  background: url("http://127.0.0.1:9000/user01/img/backgroundImg/login.jpg") no-repeat center center;
+  background-repeat: no-repeat;
+  background-position: center center;
   background-size: cover;
   height: 82vh; /* 占满整屏 */
   width: 100vw;

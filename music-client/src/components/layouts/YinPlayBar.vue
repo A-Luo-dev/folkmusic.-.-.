@@ -12,7 +12,7 @@
           <el-image
             class="song-bar-img"
             fit="contain"
-            src="http://localhost:9000/user01/img/songPic/tubiao.jpg"
+            :src="attachImageUrl('/img/songPic/tubiao.jpg')"
           />
         </div>
 

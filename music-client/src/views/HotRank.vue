@@ -106,7 +106,7 @@ const recommendSongs = ref<any[]>([]);
 
 function getCoverUrl(fileName: string) {
   if (!fileName) return "";
-  return `http://localhost:8888${fileName}`;
+  return HttpManager.attachImageUrl(fileName);
 }
 
 // 🔹 回滚推荐歌曲播放逻辑

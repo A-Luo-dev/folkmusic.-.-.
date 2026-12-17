@@ -2,7 +2,7 @@
   <!--轮播图-->
   <el-carousel v-if="swiperList.length" class="swiper-container" type="card" height="20vw" :interval="4000">
     <el-carousel-item v-for="(item, index) in swiperList" :key="index">
-      <img :src="item.pic" />
+      <img :src="attachImageUrl(item.pic)" />
     </el-carousel-item>
   </el-carousel>
   <!--热门歌单-->
@@ -23,6 +23,7 @@ const songList = ref([]); // 歌单列表
 const singerList = ref([]); // 歌手列表
 const swiperList = ref([]);// 轮播图 每次都在进行查询
 const { changeIndex } = mixin();
+const attachImageUrl = HttpManager.attachImageUrl;
 try {
 
   HttpManager.getBannerList().then((res) => {

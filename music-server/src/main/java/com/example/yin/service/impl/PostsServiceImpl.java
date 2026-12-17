@@ -28,6 +28,7 @@ import java.util.Collections;
 import com.alibaba.fastjson.JSON;
 import com.example.yin.service.ConsumerService;
 import com.example.yin.model.domain.Consumer;
+import com.example.yin.utils.MediaUrlUtils;
 
 /**
  * <p>
@@ -60,6 +61,9 @@ public class PostsServiceImpl extends ServiceImpl<PostsMapper, Posts> implements
                         .eq(PostAttachments::getPostId, postId)
                         .orderByAsc(PostAttachments::getAttachmentId) // 用 attachmentId 排序
         );
+        for (PostAttachments attachment : attachments) {
+            attachment.setUrl(MediaUrlUtils.normalizeMediaUrl(attachment.getUrl()));
+        }
 
         List<PostComments> comments = postCommentsService.list(
                 new LambdaQueryWrapper<PostComments>()
@@ -231,7 +235,7 @@ public class PostsServiceImpl extends ServiceImpl<PostsMapper, Posts> implements
                     PostAttachments pa = new PostAttachments();
                     pa.setPostId(post.getPostId());
                     pa.setType(attachmentDTO.getType());
-                    pa.setUrl(attachmentDTO.getUrl());
+                    pa.setUrl(MediaUrlUtils.normalizeMediaUrl(attachmentDTO.getUrl()));
                     pa.setCreatedAt(LocalDateTime.now());
                     postAttachmentsService.save(pa);
                     System.out.println("创建新附件记录");

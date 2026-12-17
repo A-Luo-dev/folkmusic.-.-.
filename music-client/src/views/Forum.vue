@@ -149,7 +149,7 @@
         <div class="attachments" v-if="currentPost.attachments?.length">
           <h4>附件</h4>
           <div v-for="a in currentPost.attachments" :key="a.attachmentId" class="attachment-item">
-            <el-link :href="a.url" target="_blank" class="attachment-link">
+            <el-link :href="attachImageUrl(a.url)" target="_blank" class="attachment-link">
               <i :class="getAttachmentIcon(a.type)"></i>
               {{ getAttachmentName(a) }}
             </el-link>
@@ -188,6 +188,8 @@
 <script>
 import axios from "axios";
 import { ElMessage } from "element-plus";
+import { HttpManager } from "@/api";
+import { getBaseURL } from "@/api/request";
 
 axios.interceptors.request.use(
   (config) => {
@@ -222,7 +224,7 @@ export default {
     pageSize: 5,      // 每页条数
     
     // 文件上传配置
-    uploadUrl: "http://localhost:8888/attachments/upload",
+    uploadUrl: `${getBaseURL()}/attachments/upload`,
     uploadHeaders: {},
 
     };
@@ -231,6 +233,7 @@ computed: {
 
 },
 methods: {
+  attachImageUrl: HttpManager.attachImageUrl,
   //点击搜索或者回车会刷新一次帖子列表
   handleSearch() {
     this.currentPage = 1;

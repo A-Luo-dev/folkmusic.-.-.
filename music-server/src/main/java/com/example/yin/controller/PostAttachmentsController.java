@@ -121,8 +121,8 @@ public class PostAttachmentsController {
         if (result.contains("Error")) {
             throw new RuntimeException("文件上传失败: " + result);
         }
-        // 返回MinIO访问URL
-        return "http://localhost:9000/user01/UploadFile/" + fileName;
+        // 返回同源媒体访问路径
+        return "/UploadFile/" + fileName;
     }
     
     private String getFileType(String filename) {

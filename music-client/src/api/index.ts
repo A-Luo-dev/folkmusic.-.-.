@@ -3,7 +3,23 @@ import { getBaseURL, get, post, deletes } from "./request";
 
 const HttpManager = {
   // 获取图片信息
-  attachImageUrl: (url) => url ? `${getBaseURL()}/${url}` : "https://cube.elemecdn.com/e/fd/0fc7d20532fdaf769a25683617711png.png",
+  attachImageUrl: (url) => {
+    const fallback = "https://cube.elemecdn.com/e/fd/0fc7d20532fdaf769a25683617711png.png";
+    if (!url) return fallback;
+    const value = String(url).trim();
+    const minioBucketPath = /^https?:\/\/[^/]+\/user01\/(.+)$/i.exec(value);
+    if (minioBucketPath) {
+      return `${getBaseURL()}/${minioBucketPath[1].replace(/^\/+/, "")}`;
+    }
+    if (/^(https?:)?\/\//i.test(value)) {
+      return value;
+    }
+    const baseURL = getBaseURL();
+    if (value === baseURL || value.startsWith(`${baseURL}/`)) {
+      return value;
+    }
+    return `${baseURL}/${value.replace(/^\/+/, "")}`;
+  },
   // =======================> 用户 API 完成
   // 登录
   signIn: ({username,password,code,key}) => post(`user/login/status`, {username,password,code,key}),
